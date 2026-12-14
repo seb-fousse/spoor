@@ -3,7 +3,13 @@ import type { Database } from "../db/platform";
 import { queryBuilder } from "../db/query";
 import type { DB } from "../db/schema/tables";
 import { transaction } from "../db/transaction";
-import { MANUAL, readValues, setValues, type ValuePatch } from "../definitions/engine";
+import {
+  MANUAL,
+  readValues,
+  readValuesBatch,
+  setValues,
+  type ValuePatch,
+} from "../definitions/engine";
 import { THING_TABLES } from "../definitions/tables";
 import { isNonEmptyString } from "../lib/guards";
 import { newId } from "../lib/ids";
@@ -139,7 +145,12 @@ export async function listThings(db: Database, thingTypeId: string): Promise<Thi
     .orderBy("v.value_text", (ob) => ob.collate("nocase"))
     .orderBy("t.id")
     .execute();
-  return Promise.all(rows.map((row) => withValues(db, row)));
+  const valuesById = await readValuesBatch(
+    db,
+    THING_TABLES,
+    rows.map((row) => ({ id: row.id, typeId: row.thing_type_id })),
+  );
+  return rows.map((row) => toThing(row, valuesById.get(row.id) ?? {}));
 }
 
 /**

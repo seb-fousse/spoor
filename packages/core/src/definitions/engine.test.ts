@@ -16,6 +16,7 @@ import {
   MANUAL,
   type NewField,
   readValues,
+  readValuesBatch,
   reorderFields,
   setValues,
   updateField,
@@ -677,6 +678,41 @@ describe("definitions", () => {
       expect(await readValues(db, T, thing)).toEqual({ [f.title]: "Alien", [f.year]: 1979 });
       await deleteField(db, T, f.year);
       expect(await readValues(db, T, thing)).toEqual({ [f.title]: "Alien" });
+    });
+
+    it("reads values for a batch of records in a constant number of queries", async () => {
+      const { movie, people, f } = await setup();
+      const t1 = await createThing(movie.id);
+      const t2 = await createThing(movie.id);
+      const t3 = await createThing(movie.id);
+      await setValues(
+        db,
+        T,
+        t1,
+        { [f.title]: "Alien", [f.year]: 1979, [f.withPeople]: [people[1], people[0]] },
+        manual(),
+      );
+      await setValues(db, T, t2, { [f.title]: "Blade Runner" }, manual());
+
+      expect(await readValuesBatch(db, T, [])).toEqual(new Map());
+
+      let queries = 0;
+      const countingDb: Database = {
+        execute: (sql, params) => db.execute(sql, params),
+        query: (sql, params) => {
+          queries += 1;
+          return db.query(sql, params);
+        },
+      };
+      const batch = await readValuesBatch(countingDb, T, [t1, t2, t3]);
+      expect(queries).toBe(2);
+      expect(batch.get(t1.id)).toEqual({
+        [f.title]: "Alien",
+        [f.year]: 1979,
+        [f.withPeople]: [people[0], people[1]].sort(),
+      });
+      expect(batch.get(t2.id)).toEqual({ [f.title]: "Blade Runner" });
+      expect(batch.get(t3.id)).toEqual({});
     });
   });
 });
