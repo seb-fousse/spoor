@@ -3,7 +3,7 @@ import type { Database } from "../db/platform";
 import { queryBuilder } from "../db/query";
 import type { DB } from "../db/schema/tables";
 import { transaction } from "../db/transaction";
-import { MANUAL, readValues, setValues, type ValuePatch } from "../definitions/engine";
+import { MANUAL, readValuesBatch, setValues, type ValuePatch } from "../definitions/engine";
 import { LOG_TABLES } from "../definitions/tables";
 import {
   dayOf,
@@ -662,27 +662,27 @@ async function toEntries(db: Database, rows: readonly EntryRow[]): Promise<LogEn
     return placement;
   };
 
-  const entries: LogEntry[] = [];
-  for (const row of rows) {
-    const record = { id: row.id, typeId: row.log_type_id };
-    entries.push({
-      id: row.id,
-      logTypeId: row.log_type_id,
-      occurredAt: row.occurred_at,
-      endedAt: row.ended_at,
-      precision: row.precision as Precision | null,
-      timeZone: row.time_zone,
-      parentEntryId: row.parent_entry_id,
-      position: row.position,
-      source: row.source,
-      externalId: row.external_id,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-      ...place(row),
-      values: await readValues(db, LOG_TABLES, record),
-    });
-  }
-  return entries;
+  const valuesById = await readValuesBatch(
+    db,
+    LOG_TABLES,
+    rows.map((row) => ({ id: row.id, typeId: row.log_type_id })),
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    logTypeId: row.log_type_id,
+    occurredAt: row.occurred_at,
+    endedAt: row.ended_at,
+    precision: row.precision as Precision | null,
+    timeZone: row.time_zone,
+    parentEntryId: row.parent_entry_id,
+    position: row.position,
+    source: row.source,
+    externalId: row.external_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    ...place(row),
+    values: valuesById.get(row.id) ?? {},
+  }));
 }
 
 function parentIdsMissing(known: ReadonlyMap<string, EntryRow>): string[] {

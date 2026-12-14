@@ -499,8 +499,67 @@ export async function readValues(
   tables: DefinitionTables,
   record: ValueRecord,
 ): Promise<Record<string, Value>> {
-  const fields = await getFields(db, tables, record.typeId);
-  const rows = await storedRows(db, tables, record.id);
+  return (await readValuesBatch(db, tables, [record])).get(record.id) ?? {};
+}
+
+/**
+ * Stored values for each record in `records`, keyed by record id, with the
+ * same shape and invariants as `readValues`. Reads all fields and value rows
+ * in two queries regardless of how many records are requested.
+ */
+export async function readValuesBatch(
+  db: Database,
+  tables: DefinitionTables,
+  records: readonly ValueRecord[],
+): Promise<Map<string, Record<string, Value>>> {
+  const result = new Map<string, Record<string, Value>>();
+  if (records.length === 0) return result;
+
+  const q = definitionQuery(db, tables);
+  const typeIds = [...new Set(records.map((r) => r.typeId))];
+  const fieldRows = await q
+    .selectFrom("def_fields")
+    .selectAll()
+    .where("def_type_id", "in", typeIds)
+    .orderBy("position")
+    .orderBy("id")
+    .execute();
+  const fieldsByType = new Map<string, FieldDefinition[]>();
+  for (const row of fieldRows) {
+    const field = toField(tables, row);
+    const list = fieldsByType.get(field.typeId);
+    if (list) list.push(field);
+    else fieldsByType.set(field.typeId, [field]);
+  }
+
+  const recordIds = [...new Set(records.map((r) => r.id))];
+  const valueRows = await q
+    .selectFrom("def_values")
+    .selectAll()
+    .where("def_record_id", "in", recordIds)
+    .orderBy("id")
+    .execute();
+  const rowsByRecord = new Map<string, typeof valueRows>();
+  for (const row of valueRows) {
+    const list = rowsByRecord.get(row.def_record_id);
+    if (list) list.push(row);
+    else rowsByRecord.set(row.def_record_id, [row]);
+  }
+
+  for (const record of records) {
+    const fields = fieldsByType.get(record.typeId) ?? [];
+    const rows = rowsByRecord.get(record.id) ?? [];
+    result.set(record.id, decodeRecordValues(tables, record, fields, rows));
+  }
+  return result;
+}
+
+function decodeRecordValues(
+  tables: DefinitionTables,
+  record: ValueRecord,
+  fields: readonly FieldDefinition[],
+  rows: readonly Awaited<ReturnType<typeof storedRows>>[number][],
+): Record<string, Value> {
   for (const row of rows) {
     if (!fields.some((f) => f.id === row.field_id)) {
       throw new SpoorError(
